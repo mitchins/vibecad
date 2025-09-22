@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>vibeCAD Simple Debug</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: Arial, sans-serif;
+            background: #000;
+            color: #fff;
+            height: 100vh;
+            /* Remove overflow hidden for debugging */
+        }
+        .container {
+            display: flex;
+            height: 100vh;
+            border: 3px solid red; /* Debug border */
+        }
+        .sidebar {
+            width: 400px;
+            background: #111;
+            border: 3px solid green; /* Debug border */
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+        }
+        .viewer-container {
+            flex: 1;
+            background: #222;
+            border: 3px solid blue; /* Debug border */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="sidebar">
+            <h1 style="color: lime;">vibeCAD</h1>
+            <p style="color: yellow;">This is the sidebar - chat goes here</p>
+
+            <div style="background: #333; padding: 10px; margin: 10px 0; border: 1px solid orange;">
+                <h3>Chat Messages</h3>
+                <div style="background: #444; padding: 5px; margin: 5px 0;">Welcome message</div>
+            </div>
+
+            <div style="background: #333; padding: 10px; margin: 10px 0; border: 1px solid orange;">
+                <textarea placeholder="Type here..." style="width: 100%; padding: 10px; background: #555; color: #fff; border: none;"></textarea>
+                <button style="background: #666; color: #fff; padding: 10px; margin-top: 5px; border: none;">Send</button>
+            </div>
+        </div>
+
+        <div class="viewer-container">
+            <div style="text-align: center; color: cyan;">
+                <h2>3D Viewer</h2>
+                <p>Canvas area</p>
+                <div style="width: 300px; height: 300px; background: #444; border: 2px solid white; margin: 20px auto;"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        console.log('Simple debug loaded');
+        console.log('Viewport:', window.innerWidth, 'x', window.innerHeight);
+        console.log('Container element:', document.querySelector('.container'));
+        console.log('Sidebar element:', document.querySelector('.sidebar'));
+    </script>
+</body>
+</html>

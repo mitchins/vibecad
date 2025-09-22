@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VibeCad - JSCAD Minimal Renderer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a1a;
+            color: #e0e0e0;
+            height: 100vh;
+            display: flex;
+        }
+
+        .sidebar {
+            width: 400px;
+            background: #252525;
+            border-right: 1px solid #444;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .main-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        h1 {
+            color: #667eea;
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 600;
+            color: #ccc;
+        }
+
+        input, select, textarea {
+            width: 100%;
+            padding: 8px 12px;
+            background: #333;
+            border: 1px solid #555;
+            border-radius: 4px;
+            color: #e0e0e0;
+            font-size: 14px;
+        }
+
+        textarea {
+            min-height: 120px;
+            font-family: 'Courier New', monospace;
+            resize: vertical;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            border-radius: 4px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-bottom: 10px;
+        }
+
+        button:hover {
+            opacity: 0.9;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .examples {
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid #444;
+        }
+
+        .example-btn {
+            background: #444;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            text-align: left;
+            font-size: 13px;
+        }
+
+        .status {
+            margin-top: 10px;
+            padding: 8px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        .status.success {
+            background: #1a472a;
+            border: 1px solid #22c55e;
+        }
+
+        .status.error {
+            background: #472a2a;
+            border: 1px solid #ef4444;
+        }
+
+        .status.info {
+            background: #1a3a47;
+            border: 1px solid #3b82f6;
+        }
+
+        #jscad-viewer {
+            flex: 1;
+            background: #0a0a0a;
+            position: relative;
+            outline: 1px solid #333;
+        }
+
+        #code-output {
+            height: 150px;
+            background: #1a1a1a;
+            border: 1px solid #444;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: #8cc8ff;
+            margin-top: auto;
+        }
+
+        .viewer-status {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 12px;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div class="sidebar">
+        <h1>🎯 VibeCad</h1>
+
+        <div class="form-group">
+            <label>AI Provider:</label>
+            <select id="provider">
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="openai">OpenAI (GPT)</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label>API Key:</label>
+            <input type="password" id="apiKey" placeholder="Enter your API key">
+        </div>
+
+        <div class="form-group">
+            <label>Model:</label>
+            <select id="model">
+                <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label>Describe your 3D object:</label>
+            <textarea id="prompt" placeholder="E.g., Create a gear with 20 teeth..."></textarea>
+        </div>
+
+        <button id="generateBtn" onclick="generateModel()">Generate 3D Model</button>
+        <button onclick="clearViewer()" class="example-btn">Clear</button>
+        <button onclick="testCube()" class="example-btn">Test Cube</button>
+
+        <div id="status" style="display: none;"></div>
+
+        <div class="examples">
+            <h3>Examples:</h3>
+            <button class="example-btn" onclick="loadExample('cube')">Simple Cube</button>
+            <button class="example-btn" onclick="loadExample('sphere')">Sphere</button>
+            <button class="example-btn" onclick="loadExample('gear')">Gear</button>
+            <button class="example-btn" onclick="loadExample('bracket')">L-Bracket</button>
+        </div>
+
+        <div class="form-group">
+            <label>Generated Code:</label>
+            <textarea id="code-output" readonly></textarea>
+        </div>
+    </div>
+
+    <div class="main-content">
+        <div id="jscad-viewer">
+            <div class="viewer-status" id="viewer-status">Loading JSCAD...</div>
+        </div>
+    </div>
+
+    <!-- JSCAD minimal renderer approach -->
+    <script src="https://unpkg.com/@jscad/modeling@2.12.5/dist/jscad-modeling.min.js"></script>
+    <script src="https://unpkg.com/@jscad/regl-renderer@2.6.12/dist/jscad-regl-renderer.min.js"></script>
+
+    <script>
+        let renderer = null;
+        let state = {};
+
+        // Initialize minimal JSCAD renderer
+        function initViewer() {
+            try {
+                const el = document.getElementById('jscad-viewer');
+                const statusElement = document.getElementById('viewer-status');
+
+                console.log('Initializing JSCAD minimal renderer...');
+                console.log('Available:', {
+                    jscadModeling: !!window.jscadModeling,
+                    jscadReglRenderer: !!window.jscadReglRenderer
+                });
+
+                if (!window.jscadModeling || !window.jscadReglRenderer) {
+                    throw new Error('JSCAD libraries not loaded');
+                }
+
+                const { cameras, controls, prepareRender, drawCommands } = jscadReglRenderer;
+                const width = el.clientWidth || 800;
+                const height = el.clientHeight || 600;
+
+                // Initialize camera and controls
+                state.camera = { ...cameras.perspective.defaults };
+                cameras.perspective.setProjection(state.camera, state.camera, { width, height });
+                cameras.perspective.update(state.camera, state.camera);
+                state.controls = { ...controls.orbit.defaults };
+
+                // Setup renderer
+                renderer = prepareRender({ glOptions: { container: el } });
+
+                // Setup orbit controls
+                setupControls(el);
+
+                statusElement.textContent = '✅ JSCAD Ready';
+                statusElement.style.background = 'rgba(34, 197, 94, 0.8)';
+                showStatus('JSCAD renderer initialized', 'success');
+
+                // Start render loop
+                startRenderLoop();
+
+                // Test with a cube
+                setTimeout(testCube, 500);
+
+            } catch (error) {
+                console.error('JSCAD Init Error:', error);
+                document.getElementById('viewer-status').textContent = '❌ ' + error.message;
+                showStatus('Failed to initialize JSCAD: ' + error.message, 'error');
+            }
+        }
+
+        // Setup orbit controls
+        function setupControls(el) {
+            const { controls } = jscadReglRenderer;
+            const orbit = controls.orbit;
+            let rotate = [0, 0], pan = [0, 0], zoom = 0, down = false, last = [0, 0];
+
+            el.onpointerdown = e => {
+                down = true;
+                last = [e.pageX, e.pageY];
+                el.setPointerCapture(e.pointerId);
+            };
+            el.onpointerup = e => {
+                down = false;
+                el.releasePointerCapture(e.pointerId);
+            };
+            el.onpointermove = e => {
+                if (!down) return;
+                const dx = e.pageX - last[0], dy = e.pageY - last[1];
+                if (e.shiftKey) {
+                    pan[0] += dx;
+                    pan[1] -= dy;
+                } else {
+                    rotate[0] += dx;
+                    rotate[1] += dy;
+                }
+                last = [e.pageX, e.pageY];
+            };
+            el.onwheel = e => {
+                zoom += e.deltaY;
+                e.preventDefault();
+            };
+
+            // Store control state for render loop
+            state.controlInputs = { rotate, pan, zoom };
+        }
+
+        // Render loop
+        function startRenderLoop() {
+            const { controls, cameras, drawCommands } = jscadReglRenderer;
+            const orbit = controls.orbit;
+
+            function frame() {
+                const { rotate, pan, zoom } = state.controlInputs;
+
+                // Handle rotation
+                if (rotate[0] || rotate[1]) {
+                    const upd = orbit.rotate({
+                        controls: state.controls,
+                        camera: state.camera,
+                        speed: 0.002
+                    }, [-rotate[0], -rotate[1]]);
+                    state.controls = { ...state.controls, ...upd.controls };
+                    rotate[0] = rotate[1] = 0;
+                }
+
+                // Handle panning
+                if (pan[0] || pan[1]) {
+                    const upd = orbit.pan({
+                        controls: state.controls,
+                        camera: state.camera,
+                        speed: 1
+                    }, [pan[0], pan[1]]);
+                    state.controls = { ...state.controls, ...upd.controls };
+                    state.camera.position = upd.camera.position;
+                    state.camera.target = upd.camera.target;
+                    pan[0] = pan[1] = 0;
+                }
+
+                // Handle zoom
+                if (zoom) {
+                    const upd = orbit.zoom({
+                        controls: state.controls,
+                        camera: state.camera,
+                        speed: 0.08
+                    }, zoom);
+                    state.controls = { ...state.controls, ...upd.controls };
+                    state.controlInputs.zoom = 0;
+                }
+
+                // Update camera
+                const upd = orbit.update({ controls: state.controls, camera: state.camera });
+                state.controls = { ...state.controls, ...upd.controls };
+                state.camera.position = upd.camera.position;
+                cameras.perspective.update(state.camera);
+
+                // Render
+                if (renderer && state.entities) {
+                    const renderOptions = {
+                        camera: state.camera,
+                        drawCommands: {
+                            drawAxis: drawCommands.drawAxis,
+                            drawGrid: drawCommands.drawGrid,
+                            drawMesh: drawCommands.drawMesh
+                        },
+                        entities: [
+                            { visuals: { drawCmd: 'drawGrid', show: true }, size: [200, 200], ticks: [20, 5] },
+                            { visuals: { drawCmd: 'drawAxis', show: true }, size: 100 },
+                            ...state.entities
+                        ]
+                    };
+                    renderer(renderOptions);
+                }
+
+                requestAnimationFrame(frame);
+            }
+            requestAnimationFrame(frame);
+        }
+
+        // Test cube function
+        function testCube() {
+            const { primitives } = jscadModeling;
+            const { cube } = primitives;
+            const solids = [cube({ size: 20 })];
+
+            const code = `const { cube } = require('@jscad/modeling').primitives
+
+const main = () => {
+  return cube({ size: 20 })
+}
+
+module.exports = { main }`;
+
+            document.getElementById('code-output').value = code;
+            renderSolids(solids, 'Test Cube');
+        }
+
+        // Render solids in the viewer
+        function renderSolids(solids, name) {
+            try {
+                if (!renderer) {
+                    throw new Error('Renderer not initialized');
+                }
+
+                const { entitiesFromSolids } = jscadReglRenderer;
+                state.entities = entitiesFromSolids({}, solids);
+
+                document.getElementById('viewer-status').textContent = `✅ ${name} Rendered`;
+                console.log('✅ Solids rendered:', solids.length);
+
+            } catch (error) {
+                console.error('Render error:', error);
+                showStatus(`Render error: ${error.message}`, 'error');
+                document.getElementById('viewer-status').textContent = '❌ Render Failed';
+            }
+        }
+
+        // Execute generated JSCAD code
+        function executeJSCADCode(code, name) {
+            try {
+                console.log('Executing code:', code);
+
+                // Create a function that provides the modeling API
+                const { primitives, booleans, transforms, colors } = jscadModeling;
+
+                // Create a mock require function
+                const mockRequire = (module) => {
+                    if (module === '@jscad/modeling') {
+                        return jscadModeling;
+                    } else if (module.startsWith('@jscad/modeling')) {
+                        const subModule = module.split('.').pop();
+                        return jscadModeling[subModule];
+                    }
+                    throw new Error(`Module ${module} not found`);
+                };
+
+                // Execute the code in a sandbox
+                const func = new Function('require', 'module', 'exports', code);
+                const moduleExports = {};
+                const moduleObj = { exports: moduleExports };
+
+                func(mockRequire, moduleObj, moduleExports);
+
+                // Get the main function
+                const main = moduleObj.exports.main || moduleExports.main;
+                if (!main) {
+                    throw new Error('No main function exported');
+                }
+
+                // Execute main and get result
+                const result = main();
+                const solids = Array.isArray(result) ? result : [result];
+
+                renderSolids(solids, name);
+
+            } catch (error) {
+                console.error('Code execution error:', error);
+                showStatus(`Code execution error: ${error.message}`, 'error');
+                document.getElementById('viewer-status').textContent = '❌ Execution Failed';
+            }
+        }
+
+        // Generate model using AI
+        async function generateModel() {
+            const prompt = document.getElementById('prompt').value.trim();
+            const apiKey = document.getElementById('apiKey').value.trim();
+            const provider = document.getElementById('provider').value;
+            const model = document.getElementById('model').value;
+
+            if (!prompt) {
+                showStatus('Please describe what you want to create', 'error');
+                return;
+            }
+
+            if (!apiKey) {
+                showStatus('Please enter your API key', 'error');
+                return;
+            }
+
+            const generateBtn = document.getElementById('generateBtn');
+            generateBtn.disabled = true;
+            generateBtn.textContent = 'Generating...';
+            showStatus('Generating 3D model...', 'info');
+
+            try {
+                const response = await fetch('/api/generate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        provider,
+                        apiKey,
+                        model,
+                        prompt
+                    })
+                });
+
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(result.error || 'Failed to generate model');
+                }
+
+                const code = result.code.trim();
+                document.getElementById('code-output').value = code;
+                executeJSCADCode(code, 'Generated Model');
+                showStatus('Model generated successfully!', 'success');
+
+            } catch (error) {
+                showStatus(`Error: ${error.message}`, 'error');
+                console.error('Generation error:', error);
+            } finally {
+                generateBtn.disabled = false;
+                generateBtn.textContent = 'Generate 3D Model';
+            }
+        }
+
+        // Load example prompts
+        function loadExample(type) {
+            const examples = {
+                cube: 'Create a simple 20x20x20 cube',
+                sphere: 'Create a sphere with radius 15',
+                gear: 'Create a gear with 20 teeth and radius 15',
+                bracket: 'Create an L-shaped bracket with mounting holes'
+            };
+
+            document.getElementById('prompt').value = examples[type];
+        }
+
+        // Clear viewer
+        function clearViewer() {
+            document.getElementById('prompt').value = '';
+            document.getElementById('code-output').value = '';
+            state.entities = [];
+            document.getElementById('viewer-status').textContent = 'Viewer Cleared';
+            showStatus('Viewer cleared', 'info');
+        }
+
+        // Show status message
+        function showStatus(message, type) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = `status ${type}`;
+            status.style.display = 'block';
+
+            if (type === 'success' || type === 'info') {
+                setTimeout(() => {
+                    status.style.display = 'none';
+                }, 5000);
+            }
+        }
+
+        // Update model options based on provider
+        function updateModelOptions() {
+            const provider = document.getElementById('provider').value;
+            const modelSelect = document.getElementById('model');
+
+            modelSelect.innerHTML = '';
+
+            if (provider === 'anthropic') {
+                modelSelect.innerHTML = `
+                    <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
+                    <option value="claude-3-opus-20240229">Claude 3 Opus</option>
+                `;
+            } else {
+                modelSelect.innerHTML = `
+                    <option value="gpt-4o">GPT-4o</option>
+                    <option value="gpt-4-turbo-preview">GPT-4 Turbo</option>
+                `;
+            }
+        }
+
+        // Event listeners
+        document.getElementById('provider').addEventListener('change', updateModelOptions);
+        document.getElementById('apiKey').addEventListener('change', (e) => {
+            localStorage.setItem('vibecad_api_key', e.target.value);
+        });
+
+        // Initialize on page load
+        window.addEventListener('load', () => {
+            const savedKey = localStorage.getItem('vibecad_api_key');
+            if (savedKey) {
+                document.getElementById('apiKey').value = savedKey;
+            }
+
+            updateModelOptions();
+
+            // Initialize viewer after JSCAD loads
+            setTimeout(initViewer, 1000);
+        });
+    </script>
+</body>
+</html>
