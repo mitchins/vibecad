@@ -130,6 +130,7 @@
             background: #0a0a0a;
             position: relative;
             outline: 1px solid #333;
+            overflow: hidden; /* Prevent layout growth from internal canvas */
         }
 
         #code-output {
@@ -237,14 +238,48 @@
                 const width = el.clientWidth || 800;
                 const height = el.clientHeight || 600;
 
-                // Initialize camera and controls
+                // Create and own the canvas so renderer does not attach extra nodes
+                let canvas = el.querySelector('canvas');
+                if (!canvas) {
+                    canvas = document.createElement('canvas');
+                    canvas.style.cssText = 'position:absolute;inset:0;display:block;width:100%;height:100%;';
+                    // Set initial intrinsic size for crisp rendering
+                    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+                    canvas.width = Math.floor(width * dpr);
+                    canvas.height = Math.floor(height * dpr);
+                    el.appendChild(canvas);
+                }
+
+                // Initialize camera and controls with safe defaults
                 state.camera = { ...cameras.perspective.defaults };
+                if (!state.camera.position) state.camera.position = [80, 60, 60];
+                if (!state.camera.target) state.camera.target = [0, 0, 0];
+                if (!state.camera.up) state.camera.up = [0, 0, 1];
                 cameras.perspective.setProjection(state.camera, state.camera, { width, height });
                 cameras.perspective.update(state.camera, state.camera);
                 state.controls = { ...controls.orbit.defaults };
+                // Remove any inertia/damping to prevent idle drift
+                (function zeroInertiaInit(ctrl){
+                    const maybeZero = ['damping', 'dampingFactor', 'inertia', 'inertiaFactor', 'drag', 'autoRotate', 'autoRotateSpeed'];
+                    for (const k of maybeZero) if (k in ctrl) ctrl[k] = 0;
+                    if ('dampen' in ctrl) ctrl.dampen = false;
+                    if ('enableDamping' in ctrl) ctrl.enableDamping = false;
+                    if ('zoomDelta' in ctrl) ctrl.zoomDelta = 0;
+                    if ('panDelta' in ctrl) ctrl.panDelta = [0, 0];
+                    if ('rotationDelta' in ctrl) ctrl.rotationDelta = [0, 0];
+                })(state.controls);
+                // Sync control state with camera to satisfy orbit math
+                state.controls.target = state.camera.target.slice();
+                state.controls.up = state.camera.up.slice();
+                {
+                    const dx = state.camera.position[0] - state.camera.target[0];
+                    const dy = state.camera.position[1] - state.camera.target[1];
+                    const dz = state.camera.position[2] - state.camera.target[2];
+                    state.controls.distance = Math.hypot(dx, dy, dz);
+                }
 
-                // Setup renderer
-                renderer = prepareRender({ glOptions: { container: el } });
+                // Setup renderer with our managed canvas to avoid DOM churn
+                renderer = prepareRender({ glOptions: { canvas } });
 
                 // Setup orbit controls
                 setupControls(el);
@@ -270,7 +305,9 @@
         function setupControls(el) {
             const { controls } = jscadReglRenderer;
             const orbit = controls.orbit;
-            let rotate = [0, 0], pan = [0, 0], zoom = 0, down = false, last = [0, 0];
+            let rotate = [0, 0], pan = [0, 0], down = false, last = [0, 0];
+            // Initialize control state before attaching handlers
+            state.controlInputs = { rotate, pan, zoom: 0 };
 
             el.onpointerdown = e => {
                 down = true;
@@ -279,8 +316,9 @@
             };
             el.onpointerup = e => {
                 down = false;
-                el.releasePointerCapture(e.pointerId);
+                try { el.releasePointerCapture(e.pointerId); } catch (_) {}
             };
+            el.onpointercancel = () => { down = false; };
             el.onpointermove = e => {
                 if (!down) return;
                 const dx = e.pageX - last[0], dy = e.pageY - last[1];
@@ -292,23 +330,39 @@
                     rotate[1] += dy;
                 }
                 last = [e.pageX, e.pageY];
+                state.needsUpdate = true;
             };
             el.onwheel = e => {
-                zoom += e.deltaY;
+                // Keep zoom mutable on state to avoid stale local copies
+                state.controlInputs.zoom += e.deltaY;
                 e.preventDefault();
+                state.needsUpdate = true;
             };
+            el.oncontextmenu = e => e.preventDefault();
 
-            // Store control state for render loop
-            state.controlInputs = { rotate, pan, zoom };
+            // Control state already initialized above
         }
 
         // Render loop
         function startRenderLoop() {
             const { controls, cameras, drawCommands } = jscadReglRenderer;
             const orbit = controls.orbit;
+            // Helper to nullify any inertia/damping if present in this version
+            function zeroInertia(ctrl) {
+                const maybeZero = ['damping', 'dampingFactor', 'inertia', 'inertiaFactor', 'drag', 'autoRotate', 'autoRotateSpeed'];
+                for (const k of maybeZero) if (k in ctrl) ctrl[k] = 0;
+                if ('dampen' in ctrl) ctrl.dampen = false;
+                if ('enableDamping' in ctrl) ctrl.enableDamping = false;
+                if ('zoomDelta' in ctrl) ctrl.zoomDelta = 0;
+                if ('panDelta' in ctrl) ctrl.panDelta = [0, 0];
+                if ('rotationDelta' in ctrl) ctrl.rotationDelta = [0, 0];
+                return ctrl;
+            }
 
             function frame() {
-                const { rotate, pan, zoom } = state.controlInputs;
+                const { rotate, pan } = state.controlInputs;
+                const zoom = state.controlInputs.zoom || 0;
+                let hadInput = false;
 
                 // Handle rotation
                 if (rotate[0] || rotate[1]) {
@@ -319,6 +373,7 @@
                     }, [-rotate[0], -rotate[1]]);
                     state.controls = { ...state.controls, ...upd.controls };
                     rotate[0] = rotate[1] = 0;
+                    hadInput = true;
                 }
 
                 // Handle panning
@@ -329,9 +384,9 @@
                         speed: 1
                     }, [pan[0], pan[1]]);
                     state.controls = { ...state.controls, ...upd.controls };
-                    state.camera.position = upd.camera.position;
-                    state.camera.target = upd.camera.target;
+                    // Defer applying camera changes to the common update step
                     pan[0] = pan[1] = 0;
+                    hadInput = true;
                 }
 
                 // Handle zoom
@@ -343,13 +398,30 @@
                     }, zoom);
                     state.controls = { ...state.controls, ...upd.controls };
                     state.controlInputs.zoom = 0;
+                    hadInput = true;
                 }
 
-                // Update camera
-                const upd = orbit.update({ controls: state.controls, camera: state.camera });
-                state.controls = { ...state.controls, ...upd.controls };
-                state.camera.position = upd.camera.position;
-                cameras.perspective.update(state.camera);
+                // Update camera only when input occurred, to avoid inertial drift
+                if (hadInput || state.needsUpdate) {
+                    // Ensure camera has required vectors
+                    if (!state.camera.position) state.camera.position = [80, 60, 60];
+                    if (!state.camera.target) state.camera.target = [0, 0, 0];
+                    if (!state.camera.up) state.camera.up = [0, 0, 1];
+                    // Keep controls in sync with camera pre-update
+                    state.controls.target = state.camera.target.slice();
+                    state.controls.up = state.camera.up.slice();
+                    zeroInertia(state.controls);
+                    const upd = orbit.update({ controls: state.controls, camera: state.camera });
+                    state.controls = { ...state.controls, ...upd.controls };
+                    // Apply updated camera fields defensively (renderer may omit some)
+                    if (upd.camera) {
+                        if (upd.camera.position) state.camera.position = upd.camera.position;
+                        if (upd.camera.target) state.camera.target = upd.camera.target;
+                        if (upd.camera.up) state.camera.up = upd.camera.up;
+                    }
+                    cameras.perspective.update(state.camera, state.camera);
+                    state.needsUpdate = false;
+                }
 
                 // Render
                 if (renderer && state.entities) {
@@ -417,36 +489,126 @@ module.exports = { main }`;
             try {
                 console.log('Executing code:', code);
 
+                // Unwrap nested JSON like { code: "{\"code\":\"...\"}" } or a raw JSON string
+                for (let i = 0; i < 2; i++) {
+                    if (typeof code === 'string') {
+                        const trimmed = code.trim();
+                        if (trimmed.startsWith('{')) {
+                            try {
+                                const obj = JSON.parse(trimmed);
+                                if (obj && typeof obj.code === 'string') { code = obj.code; continue; }
+                            } catch (_) { /* not JSON */ }
+                        }
+                        if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+                            try {
+                                const str = JSON.parse(trimmed);
+                                if (typeof str === 'string') { code = str; continue; }
+                            } catch (_) { /* not a JSON string */ }
+                        }
+                    }
+                    break;
+                }
+
                 // Create a function that provides the modeling API
                 const { primitives, booleans, transforms, colors } = jscadModeling;
+
+                // Wrap primitives/transforms to add compatibility fixes
+                const wrappedPrimitives = { ...primitives };
+                const originalCylinder = wrappedPrimitives.cylinder;
+                if (typeof originalCylinder === 'function') {
+                    wrappedPrimitives.cylinder = (opts = {}) => {
+                        const o = { ...opts };
+                        if (typeof o.segments === 'number' && o.segments < 4) o.segments = 4;
+                        return originalCylinder(o);
+                    };
+                }
+
+                // Compatibility: allow cuboid({ center: [true,true,false] }) like center axes
+                const originalCuboid = wrappedPrimitives.cuboid;
+                if (typeof originalCuboid === 'function') {
+                    wrappedPrimitives.cuboid = (opts = {}) => {
+                        const o = { ...opts };
+                        let axes = null;
+                        if (Array.isArray(o.center) && o.center.length === 3 && o.center.some(v => typeof v === 'boolean')) {
+                            axes = o.center.map(v => !!v);
+                            o.center = [0, 0, 0];
+                        }
+                        const solid = originalCuboid(o);
+                        if (axes && axes.some(Boolean)) {
+                            const centerFn = (transforms && transforms.center) || ((x, g) => g);
+                            return centerFn({ axes }, solid);
+                        }
+                        return solid;
+                    };
+                }
+
+                const wrappedTransforms = { ...transforms };
+                const originalRotate = wrappedTransforms.rotate;
+                if (typeof originalRotate === 'function') {
+                    wrappedTransforms.rotate = (angles, geom) => {
+                        // Accept degrees if magnitudes look > 2π
+                        if (Array.isArray(angles)) {
+                            const toRad = v => (Math.abs(v) > Math.PI * 1.01 ? (v * Math.PI) / 180 : v);
+                            const rad = angles.map(toRad);
+                            return originalRotate(rad, geom);
+                        }
+                        return originalRotate(angles, geom);
+                    };
+                }
+
+                // Extend booleans with safe fallbacks for common LLM mis-imports
+                const wrappedBooleans = { ...booleans };
+                if (!wrappedBooleans.translate) wrappedBooleans.translate = wrappedTransforms.translate;
+                if (!wrappedBooleans.rotate) wrappedBooleans.rotate = wrappedTransforms.rotate;
+                if (!wrappedBooleans.scale) wrappedBooleans.scale = wrappedTransforms.scale;
+                if (!wrappedBooleans.center) wrappedBooleans.center = (transforms && transforms.center) || ((opts, g) => g);
+
+                // Also provide transform fallbacks in case union/etc are mis-imported
+                const wrappedTransforms2 = { ...wrappedTransforms };
+                if (!wrappedTransforms2.union && booleans?.union) wrappedTransforms2.union = booleans.union;
+                if (!wrappedTransforms2.subtract && booleans?.subtract) wrappedTransforms2.subtract = booleans.subtract;
+                if (!wrappedTransforms2.intersect && booleans?.intersect) wrappedTransforms2.intersect = booleans.intersect;
+
+                const modelingPatched = {
+                    ...jscadModeling,
+                    primitives: wrappedPrimitives,
+                    transforms: wrappedTransforms2,
+                    booleans: wrappedBooleans
+                };
 
                 // Create a mock require function
                 const mockRequire = (module) => {
                     if (module === '@jscad/modeling') {
-                        return jscadModeling;
+                        return modelingPatched;
                     } else if (module.startsWith('@jscad/modeling')) {
                         const subModule = module.split('.').pop();
-                        return jscadModeling[subModule];
+                        if (subModule === 'primitives') return modelingPatched.primitives;
+                        if (subModule === 'transforms') return modelingPatched.transforms;
+                        return modelingPatched[subModule];
                     }
                     throw new Error(`Module ${module} not found`);
                 };
 
-                // Execute the code in a sandbox
+                // Execute the code in a sandbox (CommonJS style)
                 const func = new Function('require', 'module', 'exports', code);
                 const moduleExports = {};
                 const moduleObj = { exports: moduleExports };
-
                 func(mockRequire, moduleObj, moduleExports);
 
-                // Get the main function
-                const main = moduleObj.exports.main || moduleExports.main;
-                if (!main) {
-                    throw new Error('No main function exported');
+                // Preferred: exported main()
+                let main = moduleObj.exports?.main || moduleExports.main;
+                let solids;
+                if (typeof main === 'function') {
+                    const result = main();
+                    solids = Array.isArray(result) ? result : [result];
+                } else {
+                    // Fallback: re-run and return main() directly if defined but not exported
+                    console.warn('No exported main() found, trying fallback execution');
+                    const fallback = new Function('require', 'module', 'exports', `${code}\n;return (typeof main === 'function') ? main() : undefined;`);
+                    const fbRes = fallback(mockRequire, { exports: {} }, {});
+                    solids = Array.isArray(fbRes) ? fbRes : (fbRes ? [fbRes] : []);
+                    if (!solids.length) throw new Error('No main function exported');
                 }
-
-                // Execute main and get result
-                const result = main();
-                const solids = Array.isArray(result) ? result : [result];
 
                 renderSolids(solids, name);
 
@@ -558,12 +720,16 @@ module.exports = { main }`;
             if (provider === 'anthropic') {
                 modelSelect.innerHTML = `
                     <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
+                    <option value="claude-3-5-haiku-20241022">Claude 3.5 Haiku (low cost)</option>
                     <option value="claude-3-opus-20240229">Claude 3 Opus</option>
+                    <option value="claude-sonnet-4-20250514">Claude Sonnet 4 (2025-05-14)</option>
                 `;
             } else {
                 modelSelect.innerHTML = `
+                    <option value="gpt-5-mini">GPT-5 Mini</option>
+                    <option value="gpt-5-nano">GPT-5 Nano (low cost)</option>
                     <option value="gpt-4o">GPT-4o</option>
-                    <option value="gpt-4-turbo-preview">GPT-4 Turbo</option>
+                    <option value="gpt-4o-mini">GPT-4o Mini (low cost)</option>
                 `;
             }
         }

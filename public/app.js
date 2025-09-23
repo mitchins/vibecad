@@ -54,14 +54,18 @@ function updateModelOptions() {
         modelSelect.innerHTML = `
             <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
             <option value="claude-3-5-haiku-20241022">Claude 3.5 Haiku</option>
+            <option value="claude-sonnet-4-20250514">Claude Sonnet 4 (2025-05-14)</option>
+            <option value="claude-3-opus-20240229">Claude 3 Opus</option>
         `;
-        selectedModel = 'claude-3-5-sonnet-20241022';
+        selectedModel = 'claude-3-5-haiku-20241022';
     } else {
         modelSelect.innerHTML = `
+            <option value="gpt-5-mini">GPT-5 Mini</option>
+            <option value="gpt-5-nano">GPT-5 Nano</option>
             <option value="gpt-4o">GPT-4o</option>
             <option value="gpt-4o-mini">GPT-4o Mini</option>
         `;
-        selectedModel = 'gpt-4o';
+        selectedModel = 'gpt-5-mini';
     }
 }
 
@@ -362,30 +366,25 @@ async function sendMessage() {
 }
 
 function getSystemPrompt() {
-    return `You are a CAD assistant that generates JSCad v2 code.
-When the user describes a 3D object, respond with ONLY valid JavaScript code for JSCad v2.
-Use the jscadModeling global object. Available modules:
-- jscadModeling.primitives (cube, sphere, cylinder, etc.)
-- jscadModeling.booleans (union, subtract, intersect)
-- jscadModeling.transforms (translate, rotate, scale)
+    return `You are a JSCAD v2 code generator.
+Library: @jscad/modeling, version 2.12.5 (v2 API only).
 
-Example response:
-\`\`\`javascript
-const { cube, sphere } = jscadModeling.primitives;
-const { union } = jscadModeling.booleans;
-const { translate } = jscadModeling.transforms;
+Respond with ONLY JavaScript code (no markdown, no comments).
+Use the jscadModeling global object (already provided on window).
 
-function main() {
-    const box = cube({ size: 10 });
-    const ball = translate([5, 5, 5], sphere({ radius: 3 }));
-    return union(box, ball);
-}
+Rules:
+- Define main() and return a solid or an array of solids.
+- Use modules: jscadModeling.primitives, .booleans, .transforms, .colors.
+- rotate() angles in radians (never degrees).
+- For round shapes, segments >= 4.
+- Primitive centers must be numeric [x,y,z]; do NOT use boolean arrays.
+- To center along axes: jscadModeling.transforms.center({ axes:[bx,by,bz] }, geometry).
+- Keep the code <= 120 lines. No console.log.
 
-// Execute the main function
-main();
-\`\`\`
-
-IMPORTANT: Always include a main() function and call it at the end.`;
+Example:
+const { cube } = jscadModeling.primitives;
+function main() { return cube({ size: 10 }); };
+main();`;
 }
 
 function executeCode(code) {
